@@ -7,6 +7,8 @@ import { cn } from "@/lib/utils";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/lib/store";
 import { useTxForm } from "./use-tx-form";
+import { SUB_SEARCH_ATTR } from "./sub-picker";
+import { savedSummary } from "./saved-summary";
 import { StepType, StepHolder, StepDetail, StepConfirm } from "./tx-steps";
 
 const STEP_LABELS = ["เลือกประเภท", "ผู้ถือกรรมสิทธิ์", "รายละเอียด", "แนบไฟล์ & ยืนยัน"];
@@ -19,17 +21,20 @@ export function TxFormDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   const { step, setStep, draft, canSubmit, reset, submitting } = api;
   // ผลจาก DB ที่ต้องให้ผู้ใช้เห็นค้างไว้จนกว่าจะแก้ — ไม่ใช่ toast ที่หายเอง
   const [submitError, setSubmitError] = React.useState<string | null>(null);
+  // ข้อความยืนยันใบที่แล้ว (โหมดคีย์ต่อเนื่อง) — ค้างบนจอจนกว่าจะบันทึกใบถัดไปหรือปิดกล่อง
+  const [lastSaved, setLastSaved] = React.useState<string | null>(null);
 
   function close() {
     // กำลังบันทึกอยู่ห้ามปิด — ปิดแล้วไม่มีใครเห็นผล (สำเร็จหรือไม่) และผู้ใช้จะกดซ้ำ
     if (submitting) return;
     onOpenChange(false);
     setSubmitError(null);
+    setLastSaved(null);
     // หน่วงไว้ให้ dialog ปิดจบก่อนค่อยล้างค่า จะได้ไม่เห็นฟอร์มกระพริบ
     setTimeout(reset, 200);
   }
 
-  async function next() {
+  async function next(andContinue = false) {
     if (step < 4) {
       setStep(step + 1);
       return;
@@ -51,6 +56,12 @@ export function TxFormDialog({ open, onOpenChange }: { open: boolean; onOpenChan
         : "บันทึกเข้าสมุดบัญชีแล้ว 1 รายการ"
     );
     router.refresh();
+    if (andContinue) {
+      // อ่านข้อความจากใบที่เพิ่งบันทึก **ก่อน** ล้างฟอร์ม · ไม่ปิดกล่อง
+      setLastSaved(savedSummary(api, outcome));
+      api.startNext();
+      return;
+    }
     close();
   }
 
@@ -59,7 +70,14 @@ export function TxFormDialog({ open, onOpenChange }: { open: boolean; onOpenChan
 
   return (
     <Dialog open={open} onOpenChange={(v) => (v ? onOpenChange(true) : close())}>
-      <DialogContent aria-describedby={undefined}>
+      <DialogContent
+        aria-describedby={undefined}
+        onEscapeKeyDown={(e) => {
+          // Esc ในช่องค้นหาหมวดที่มีคำค้น = ล้างคำค้น ไม่ใช่ปิดทั้งกล่อง
+          const t = e.target;
+          if (t instanceof HTMLInputElement && t.hasAttribute(SUB_SEARCH_ATTR) && t.value) e.preventDefault();
+        }}
+      >
         <DialogHeader title="บันทึกรายการ" onClose={close} />
 
         <div className="flex flex-wrap gap-2 border-b border-line p-[16px_24px]">
@@ -82,6 +100,11 @@ export function TxFormDialog({ open, onOpenChange }: { open: boolean; onOpenChan
         </div>
 
         <div className="flex min-h-[280px] flex-col gap-4 p-6">
+          {lastSaved ? (
+            <div role="status" className="rounded border border-pos bg-pos-bg p-[14px_16px] text-base leading-7 text-pos-fg">
+              <b>{lastSaved}</b> — กำลังกรอกใบต่อไป (คงประเภท ผู้ถือ วันที่ และบัญชีไว้ให้)
+            </div>
+          ) : null}
           {step === 1 ? <StepType api={api} onPicked={() => setStep(2)} /> : null}
           {step === 2 ? <StepHolder api={api} /> : null}
           {step === 3 ? <StepDetail api={api} contactLayer={1} /> : null}
@@ -98,6 +121,11 @@ export function TxFormDialog({ open, onOpenChange }: { open: boolean; onOpenChan
           <Button variant="secondary" disabled={submitting} onClick={() => (step > 1 ? setStep(step - 1) : close())}>
             ย้อนกลับ
           </Button>
+          {step === 4 ? (
+            <Button variant="secondary" onClick={() => void next(true)} disabled={nextDisabled || submitting}>
+              {submitting ? "กำลังบันทึก…" : "บันทึกแล้วคีย์ใบต่อไป"}
+            </Button>
+          ) : null}
           <Button onClick={() => void next()} disabled={nextDisabled}>
             {step === 4 ? (submitting ? "กำลังบันทึก…" : "บันทึกเข้าสมุดบัญชี") : "ถัดไป"}
           </Button>
