@@ -8,6 +8,7 @@ import {
   canAccrueFromForm,
   accrualCheck,
   whtCheck,
+  type CashflowSection,
   type TxTypeKey,
   type SubCategory,
 } from "@/lib/rules/tx-rules";
@@ -594,7 +595,21 @@ export function useTxForm() {
       return null;
     }
   }, [postingInput, resolver]);
-  const reductionKey = reduction ? `${reduction.ownerId}|${reduction.account}` : null;
+  /**
+   * กุญแจของชุดของค้างที่ต้องโหลด — **รวมหมวดกระแสเงินสดด้วย**
+   *
+   * บัญชีพักหนึ่งตัวรับของค้างจากหลายหมวดได้ (`1220` ลูกหนี้อื่น รับทั้งสามหมวด)
+   * แต่ใบล้างลงกระแสเงินสดตามหมวดของตัวเอง → ช่องเลือกต้องเห็นเฉพาะใบที่หมวดตรงกัน
+   * ไม่งั้นผู้ใช้เลือกใบข้ามหมวดได้ แล้วเงินก้อนนั้นไปโผล่ผิดกิจกรรมในงบ (ด่านจริงคือ server)
+   *
+   * `cashflow` ไม่ได้มาจากรหัสหมวดในฟอร์ม แต่มาจาก `cfCategory` ของบรรทัดเงินสดที่ engine คืน
+   * `noCash` (ตัดหนี้สูญ · ปรับปรุง) = ไม่มีเงินเคลื่อน จึงไม่กรองหมวด
+   * `unknown` = ตัดสินไม่ได้ → ไม่โหลดอะไรเลย ปล่อยให้ server ปฏิเสธพร้อมเหตุผล
+   */
+  const reductionKey =
+    reduction && !(reduction.cashflow.ok === false && reduction.cashflow.reason === "unknown")
+      ? `${reduction.ownerId}|${reduction.account}|${reduction.cashflow.ok ? reduction.cashflow.section : ""}`
+      : null;
   const [sources, setSources] = React.useState<{ key: string | null; items: OpenSource[]; loading: boolean; error: string | null }>({
     key: null,
     items: [],
@@ -608,9 +623,9 @@ export function useTxForm() {
       return;
     }
     let live = true;
-    const [ownerId, account] = reductionKey.split("|");
+    const [ownerId, account, cf] = reductionKey.split("|");
     setSources({ key: reductionKey, items: [], loading: true, error: null });
-    listOpenSources({ ownerId, account })
+    listOpenSources({ ownerId, account, cashflow: (cf || null) as CashflowSection | null })
       .then((r) => {
         if (!live) return;
         if (!r.ok) {

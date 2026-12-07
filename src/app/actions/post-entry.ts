@@ -17,8 +17,7 @@ import { buildPosting } from "@/lib/ledger/posting";
 import { PostingError, type PostingInput } from "@/lib/ledger/types";
 import { findSub } from "@/lib/rules/tx-rules";
 import { dmyToIso } from "@/lib/format";
-import { MANY_OPEN_MESSAGE, accrualReductionsOf, openSourcesFor, type AccrualReduction } from "@/lib/db/clearing-link";
-import { clearingRefFor } from "@/lib/db/pending-accruals";
+import { accrualReductionsOf, chooseClearingTarget, type AccrualReduction } from "@/lib/db/clearing-link";
 import { readPendingAccruals } from "@/lib/db/pending-accruals-server";
 import { fxInputFor, fxKindOf, type FxChoice } from "@/lib/db/fx-input";
 import { readFxContext } from "@/lib/db/fx-context-server";
@@ -79,11 +78,10 @@ export type PostEntryOutcome =
 const fail = (message: string): PostEntryOutcome => ({ ok: false, message });
 
 /**
- * หาว่ารายการที่ลดบัญชีพักนี้ล้างของใบไหน — อ่านยอดค้างคงเหลือสดจาก DB (ไม่คำนวณในหน้าจอ)
- *   - ผู้ใช้เลือกใบมา → ต้องเป็นใบที่ยังค้างจริงของผู้ถือและบัญชีพักเดียวกัน และยอดไม่เกิน
- *   - ไม่ได้เลือก + เปิดอยู่ใบเดียว → ผูกให้เอง (ไม่เพิ่มขั้นตอนให้ผู้ใช้)
- *   - ไม่ได้เลือก + เปิดหลายใบ → ปฏิเสธ (นี่คือรูเดิม: ใบหนึ่งติดลบโดยอีกใบคลุมยอดรวมไว้)
- *   - ไม่มีของค้างเลย → ปฏิเสธ
+ * หาว่ารายการที่ลดบัญชีพักนี้ล้างของใบไหน — **อ่านยอดค้างสดจาก DB** แล้วส่งให้ตัวตัดสินล้วน
+ *
+ * ชั้นนี้มีแต่ I/O · กติกาทั้งหมด (หมวด CF ต้องตรง · เลือกใบ · ยอดไม่เกิน) อยู่ใน
+ * `chooseClearingTarget()` ที่เทสต์ได้โดยไม่ต้องมี DB — กฎจึงไม่ถูกเขียนสองที่
  */
 async function resolveClearedSource(
   r: AccrualReduction,
@@ -98,32 +96,10 @@ async function resolveClearedSource(
   }
   const read = await readPendingAccruals(supabase, coaCodeById);
   if (!read.ok) return { ok: false, message: `${read.error} — ยังไม่ได้บันทึกอะไร` };
-  const open = openSourcesFor(read.items, r.ownerId, r.account);
 
-  let target = chosen ? open.find((p) => p.id.toLowerCase() === String(chosen).toLowerCase()) : undefined;
-  if (chosen && !target) {
-    return { ok: false, message: "รายการค้างที่เลือกไม่มียอดค้างเหลือแล้ว (อาจถูกชำระไปแล้ว) — โหลดหน้าใหม่แล้วเลือกใหม่ · ยังไม่ได้บันทึกอะไร" };
-  }
-  if (!target) {
-    if (open.length === 0) {
-      return {
-        ok: false,
-        message:
-          "รายการนี้ลดลูกหนี้/เจ้าหนี้ แต่ผู้ถือนี้ไม่มีของค้างเหลืออยู่เลย — ถ้ารับเงินที่ยังไม่เคยตั้งค้างไว้ ให้ลงเป็นรายได้ตรงๆ · ยังไม่ได้บันทึกอะไร",
-      };
-    }
-    if (open.length > 1) return { ok: false, message: `${MANY_OPEN_MESSAGE} · ยังไม่ได้บันทึกอะไร` };
-    target = open[0];
-  }
-  if (r.amount > target.outstanding + 0.005) {
-    return {
-      ok: false,
-      message:
-        `ยอดที่ชำระ ${r.amount.toLocaleString("en-US")} บาท เกินยอดค้างคงเหลือของรายการนี้ (${target.outstanding.toLocaleString("en-US")} บาท) — ` +
-        "ถ้าได้รับมากกว่าที่ค้าง ส่วนเกินคือเงินรับล่วงหน้า ต้องลงเป็นรายการของตัวเอง · ยังไม่ได้บันทึกอะไร",
-    };
-  }
-  return { ok: true, sourceRef: clearingRefFor(target.id, target.postedClearings.length + 1) };
+  const chose = chooseClearingTarget(read.items, r, chosen ? String(chosen) : undefined);
+  if (!chose.ok) return { ok: false, message: `${chose.message} · ยังไม่ได้บันทึกอะไร` };
+  return { ok: true, sourceRef: chose.sourceRef };
 }
 
 export async function postEntry(req: PostEntryRequest): Promise<PostEntryOutcome> {

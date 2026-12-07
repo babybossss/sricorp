@@ -73,6 +73,7 @@ import { BASE_CURRENCY } from "@/lib/rules/currency";
 import { INTERCOMPANY_RULES, type IntercompanyNature } from "@/lib/rules/intercompany";
 import { CF_LAYOUT, CF_SECTION_TH, cashflowLineOf, cashflowLineOfLeg } from "@/lib/rules/statements";
 import {
+  CF_CATEGORIES,
   findSub,
   isFxCashSub,
   isOpeningBalanceSub,
@@ -94,7 +95,6 @@ export type LegSide = "payer" | "receiver";
 const TXN_SOURCES: TxnSource[] = ["manual", "schedule", "payroll", "reimburse", "import", "reverse"];
 const IC_NATURES = Object.keys(INTERCOMPANY_RULES) as IntercompanyNature[];
 const TXN_STATUSES: TxnStatus[] = ["posted", "void"];
-const CF_CATEGORIES: CashflowSection[] = ["operating", "investing", "financing", "none"];
 
 /**
  * บรรทัดบัญชีตามที่ **เก็บอยู่จริงในสมุด** (`transaction_lines`)

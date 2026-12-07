@@ -112,7 +112,7 @@ describe("ค้างรับ/ค้างจ่าย แบ่งตาม�
 
   it("ฟังก์ชันล้วน: ขอบเขตวันที่ 30/31 และ 60/61 + แยกค้างรับ/ค้างจ่ายตามชนิดบัญชี", () => {
     const mk = (docDate: string, outstanding: number, account = "1200"): PendingAccrual =>
-      ({ id: docDate, ownerId: "o", account, typeKey: "income", subCode: "inc.rent", docDate, memo: null, assetId: null, contactId: null, attachments: [], accruedAmount: outstanding, postedClearings: [], clearedOutside: 0, outstanding });
+      ({ id: docDate, ownerId: "o", account, typeKey: "income", subCode: "inc.rent", cashflow: "operating", docDate, memo: null, assetId: null, contactId: null, attachments: [], accruedAmount: outstanding, postedClearings: [], clearedOutside: 0, outstanding });
     const side = ageAccruals([mk("2026-09-25", 1), mk("2026-09-24", 2), mk("2026-08-26", 4), mk("2026-08-25", 8), mk("2026-09-01", 0)], TODAY);
     expect(daysBetween("2026-09-25", TODAY)).toBe(30);
     expect(side.buckets.map((b) => b.amount)).toEqual([1, 2 + 4, 8]);

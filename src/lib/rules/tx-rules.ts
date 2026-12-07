@@ -52,6 +52,9 @@ export type CashDirection = "in" | "out" | "both" | "none";
 /** หมวดของงบกระแสเงินสด — `none` = โอนภายใน ตัดทิ้งตอน consolidate */
 export type CashflowSection = "operating" | "investing" | "financing" | "none";
 
+/** ค่าที่ `CashflowSection` เป็นได้ สำหรับตรวจค่าที่มาจากนอกโค้ด (browser · DB) ที่เดียว */
+export const CF_CATEGORIES: CashflowSection[] = ["operating", "investing", "financing", "none"];
+
 export type PLEffect = { line: string; kind: "revenue" | "expense" };
 
 export type BSEffect = {

@@ -221,11 +221,48 @@ describe("fake-db จำลองด่านของ DB จริง (ไม�
   });
 
   it("ตรวจหาใบที่ลดบัญชีพักจากบรรทัดที่ engine คืน — ไม่ดูรหัสหมวด", () => {
-    const lines = (cr: number, dr = 0) => [{ ownerId: "o", lines: [{ coaCode: "1200", debit: dr, credit: cr }, { coaCode: "1100", debit: cr, credit: dr }] }];
-    expect(accrualReductionsOf(lines(100))).toEqual([{ ownerId: "o", account: "1200", amount: 100 }]);
-    expect(accrualReductionsOf(lines(0, 100))).toEqual([]); // ตั้งค้างเพิ่ม ไม่ใช่การลด
-    expect(accrualReductionsOf([{ ownerId: "o", lines: [{ coaCode: "2100", debit: 80, credit: 0 }, { coaCode: "1100", debit: 0, credit: 80 }] }])).toEqual([
-      { ownerId: "o", account: "2100", amount: 80 }, // เจ้าหนี้ลดด้วยเดบิต
+    const op = { cfCategory: "operating" } as const;
+    const lines = (cr: number, dr = 0) => [
+      { ownerId: "o", lines: [{ coaCode: "1200", debit: dr, credit: cr, ...op }, { coaCode: "1100", debit: cr, credit: dr, ...op }] },
+    ];
+    expect(accrualReductionsOf(lines(100))).toEqual([
+      { ownerId: "o", account: "1200", amount: 100, cashflow: { ok: true, section: "operating" } },
     ]);
+    expect(accrualReductionsOf(lines(0, 100))).toEqual([]); // ตั้งค้างเพิ่ม ไม่ใช่การลด
+    expect(
+      accrualReductionsOf([
+        { ownerId: "o", lines: [{ coaCode: "2100", debit: 80, credit: 0, ...op }, { coaCode: "1100", debit: 0, credit: 80, ...op }] },
+      ])
+    ).toEqual([
+      { ownerId: "o", account: "2100", amount: 80, cashflow: { ok: true, section: "operating" } }, // เจ้าหนี้ลดด้วยเดบิต
+    ]);
+  });
+
+  /**
+   * หมวดกระแสเงินสดของใบล้าง อ่านจาก `cfCategory` ของ **บรรทัดเงินสด** ที่ engine คืน
+   * ไม่ใช่รหัสหมวดที่ฟอร์มส่งมา — และตัดสินไม่ได้ต้องตอบว่าไม่ได้ ไม่ใช่เดาเป็นหมวดใดหมวดหนึ่ง
+   */
+  it("หมวด CF ของใบล้างมาจากบรรทัดเงินสด · ไม่มีเงินเคลื่อน = noCash · บอกไม่ได้ = unknown", () => {
+    const red = (lines: { coaCode: string; debit: number; credit: number; cfCategory?: "operating" | "financing" }[]) =>
+      accrualReductionsOf([{ ownerId: "o", lines }])[0]?.cashflow;
+
+    // ตัดหนี้สูญ: ลดลูกหนี้โดยไม่มีบรรทัดเงินสด → ไม่มีอะไรไปโผล่ผิดหมวดได้
+    expect(red([{ coaCode: "1200", debit: 0, credit: 50 }, { coaCode: "5900", debit: 50, credit: 0 }])).toEqual({
+      ok: false,
+      reason: "noCash",
+    });
+    // มีบรรทัดเงินสดแต่ไม่มี cfCategory → ตัดสินไม่ได้ (ห้ามเดาเป็น operating)
+    expect(red([{ coaCode: "1200", debit: 0, credit: 50 }, { coaCode: "1100", debit: 50, credit: 0 }])).toEqual({
+      ok: false,
+      reason: "unknown",
+    });
+    // บรรทัดเงินสดสองบรรทัดบอกหมวดไม่ตรงกัน → ตัดสินไม่ได้
+    expect(
+      red([
+        { coaCode: "1200", debit: 0, credit: 50, cfCategory: "operating" },
+        { coaCode: "1100", debit: 30, credit: 0, cfCategory: "operating" },
+        { coaCode: "1100", debit: 20, credit: 0, cfCategory: "financing" },
+      ])
+    ).toEqual({ ok: false, reason: "unknown" });
   });
 });
