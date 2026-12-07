@@ -44,8 +44,12 @@ jobs:
         image: postgres:16
         env:
           POSTGRES_PASSWORD: postgres
+        # `-U postgres` บังคับไว้โดยตั้งใจ — `pg_isready` เปล่าๆ ใช้ชื่อผู้ใช้ของ OS
+        # ซึ่งใน service container คือ `root` ที่ไม่มีใน Postgres image
+        # ผลคือ health check ไม่เคยผ่าน (`FATAL: role "root" does not exist`
+        # ซ้ำทุก 10 วินาทีจนหมดเวลา) แล้วงานแดงทั้งที่เทสต์ไม่ได้พังเลย
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U postgres"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 10
