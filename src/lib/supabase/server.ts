@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { createClockSkewRetryFetch } from "./retry-fetch";
 import { DB_SCHEMA, requireSupabaseEnv } from "./env";
 
 /**
@@ -19,6 +20,8 @@ export async function createClient() {
 
   return createServerClient(url, key, {
     db: { schema: DB_SCHEMA },
+    // ลองใหม่ครั้งเดียวเฉพาะ "JWT issued at future" (นาฬิกา PostgREST เหลื่อม) — ดู retry-fetch.ts
+    global: { fetch: createClockSkewRetryFetch() },
     cookies: {
       getAll() {
         return cookieStore.getAll();
