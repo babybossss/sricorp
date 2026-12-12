@@ -28,7 +28,12 @@ Mockup v0.2 ของหน้า Homepage (TH / EN) · เปิด `index.html
 | รายการ | แก้ที่ |
 |---|---|
 | รูปอื่นๆ (Unsplash) | `IMAGES` ใน `index.html` → ใส่รูปจริงใน `assets/img/` |
-| ฟอร์มยังไม่ส่งจริง | `FORM_ENDPOINT` · ปลายทางตั้งแล้วใน `FORM_ROUTES`: Partner → sricorp.th@gmail.com, admin@sricorporation.com · Staff Member → sricorp.th@gmail.com, hr@sricorporation.com |
+
+## ฟอร์ม → อีเมล (FormSubmit)
+- ส่งผ่าน https://formsubmit.co (ฟรี) ตั้งค่าที่ `FORM_ROUTES` ใน `index.html`
+- Partner → sricorp.th@gmail.com + CC admin@sricorporation.com · Staff Member → sricorp.th@gmail.com + CC hr@sricorporation.com
+- ครั้งแรกหลังขึ้นเว็บจริง: กรอกฟอร์ม 1 ครั้ง → กดลิงก์ Activate ในอีเมลที่ส่งไป sricorp.th@gmail.com → จากนั้นใช้งานได้
+- มีช่องกับดักบอท (`_honey`) และข้อความแจ้งเมื่อส่งไม่สำเร็จ
 
 ## เครดิตรูปตัวอย่าง
 Unsplash License (ใช้เชิงพาณิชย์ได้ฟรี) — จะเปลี่ยนเป็นรูปงานจริงของ SRI ก่อนขึ้นเว็บจริง
