@@ -8,6 +8,7 @@ import {
   canAccrueFromForm,
   accrualCheck,
   whtCheck,
+  TX_TYPES,
   type TxTypeKey,
   type SubCategory,
 } from "@/lib/rules/tx-rules";
@@ -17,6 +18,7 @@ import { splitRepayment, type RepaymentSplit } from "@/lib/disposal/repayment";
 import { buildPosting, buildPostingDraft } from "@/lib/ledger/posting";
 // resolver ของผู้ถือ/บัญชี สร้างจากข้อมูลจริงใน DB แล้วส่งเข้า engine จากชั้นนี้ — engine ไม่ import ข้อมูลเอง
 import { PostingError, type PostingInput } from "@/lib/ledger/types";
+import { readLastEntry, writeLastEntry } from "@/lib/last-entry";
 import { useReference, useReferenceState, useResolver } from "@/components/reference/reference-provider";
 import { usePermissions } from "@/components/auth/permissions-provider";
 import { postEntry, type PostEntryOutcome } from "@/app/actions/post-entry";
@@ -89,7 +91,7 @@ export type TxDraft = CashFields & {
  * คนที่กดผ่านโดยไม่อ่านจะลงรายการในชื่อคนผิดเงียบๆ)
  * วันที่ตั้งต้นเป็นวันนี้ตามเวลากรุงเทพฯ (ของเดิมเป็นวันที่จำลอง 01/09/2026)
  */
-const freshDraft = (): TxDraft => ({
+export const freshDraft = (): TxDraft => ({
   ...EMPTY_CASH_FIELDS,
   cashDate: todayDmy(),
   typeKey: null,
@@ -113,6 +115,26 @@ const freshDraft = (): TxDraft => ({
   tagIds: [],
   tagWeights: {},
 });
+
+/**
+ * ฟอร์มใบต่อไปหลังบันทึกสำเร็จ (ปุ่ม "บันทึกแล้วคีย์ใบต่อไป")
+ *
+ * **คงไว้ 4 อย่างเท่านั้น**: ประเภท · ผู้ถือ · วันที่ (เอกสาร + เงินจริง) · บัญชีธนาคาร
+ * ที่เหลือทุกช่อง (จำนวนเงิน หมวดย่อย คู่ค้า ทรัพย์ หมายเหตุ ไฟล์แนบ และช่องพิเศษทั้งหมด)
+ * เอาจากฟอร์มเปล่า — เป็นแบบ "คงเฉพาะที่ระบุ" ไม่ใช่ "ล้างเฉพาะที่ระบุ"
+ * เพิ่มช่องใหม่ในฟอร์มแล้วลืม = ช่องนั้นถูกล้างเอง ไม่ค้างค่าของใบก่อนหลุดไปกับใบใหม่
+ * `notYetPaid` กลับเป็นค่าตั้งต้น (true) ตามที่ลูกพี่สั่ง 06/10
+ */
+export function nextDraftAfterSave(prev: TxDraft, fresh: TxDraft): TxDraft {
+  return {
+    ...fresh,
+    typeKey: prev.typeKey,
+    holderId: prev.holderId,
+    docDate: prev.docDate,
+    cashDate: prev.cashDate,
+    bankId: prev.bankId,
+  };
+}
 
 /** ค่า "ยังไม่ได้รับ-จ่าย" ตั้งต้น — อ้างจากฟอร์มเปล่าที่เดียว ไม่เขียนซ้ำ */
 const DEFAULT_NOT_YET_PAID = freshDraft().notYetPaid;
@@ -168,6 +190,9 @@ export function useTxForm() {
   const [draft, setDraft] = React.useState<TxDraft>(freshDraft);
   const [submitting, setSubmitting] = React.useState(false);
   const submittingRef = React.useRef(false);
+  /** ค่าที่จำจากครั้งก่อน (เติมให้ล่วงหน้า · ผู้ใช้ต้องเห็นและกดผ่านเอง ไม่ข้ามขั้น) */
+  const [remembered, setRemembered] = React.useState<{ typeKey: TxTypeKey; holderId: string } | null>(null);
+  const [prefillTick, setPrefillTick] = React.useState(0);
   const refState = useReferenceState();
   const reference = useReference();
   const resolver = useResolver();
@@ -486,7 +511,35 @@ export function useTxForm() {
   const reset = React.useCallback(() => {
     setDraft(freshDraft());
     setStep(1);
+    setPrefillTick((n) => n + 1);
   }, []);
+
+  /** คีย์ใบต่อไป: คงประเภท/ผู้ถือ/วันที่/บัญชี ล้างที่เหลือ แล้วไปขั้นรายละเอียด (ผู้ใช้เห็นประเภท+ผู้ถือในแถบบนหน้านั้น) */
+  const startNext = React.useCallback(() => {
+    setDraft((d) => nextDraftAfterSave(d, freshDraft()));
+    setRemembered(null);
+    setStep(3);
+  }, []);
+
+  /**
+   * เติมประเภท+ผู้ถือที่ใช้ล่าสุดให้ — อ่าน localStorage ใน effect หลัง mount เท่านั้น (กัน hydrate ไม่ตรง)
+   * เติมเฉพาะฟอร์มเปล่า และเฉพาะค่าที่ยังใช้ได้จริง (ผู้ถือยัง active · ประเภทยังมีอยู่) ไม่งั้นทิ้ง
+   * ไม่เลื่อนขั้น: ยังอยู่ขั้น 1 ต้องกดผ่านเอง
+   */
+  React.useEffect(() => {
+    if (!refState.ok) return;
+    const last = readLastEntry();
+    const typeOk = last && TX_TYPES.some((t) => t.key === last.typeKey);
+    const holderOk = last && reference.owners.some((o) => o.id === last.holderId && o.status === "active");
+    if (!last || !typeOk || !holderOk) {
+      setRemembered(null);
+      return;
+    }
+    const typeKey = last.typeKey as TxTypeKey;
+    setDraft((d) => (d.typeKey || d.holderId ? d : { ...d, typeKey, holderId: last.holderId }));
+    setRemembered({ typeKey, holderId: last.holderId });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefillTick, refState.ok]);
 
   /** Backlog ข้อ 4 — ตัวเลขกำไร/ขาดทุน คิดที่นี่ที่เดียว ทั้งแผงและพรีวิวอ่านตัวเดียวกัน */
   const disposal: DisposalResult | null = React.useMemo(() => {
@@ -729,7 +782,7 @@ export function useTxForm() {
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      return await postEntry({
+      const outcome = await postEntry({
         input: postingInput,
         docDate: draft.docDate,
         // ส่งเฉพาะเมื่อเลือกไว้ (ค้างใบเดียว server ผูกให้เอง)
@@ -741,6 +794,9 @@ export function useTxForm() {
         // ส่งเมื่อเลือก tag เท่านั้น · น้ำหนักที่ส่งคือชุดเดียวกับที่ตัวตรวจเพิ่งผ่าน (server ตรวจซ้ำอีกรอบ)
         tags: draft.tagIds.length > 0 ? { tagIds: draft.tagIds, weights: tagWeightsEffective } : undefined,
       });
+      // จำเฉพาะเมื่อบันทึกสำเร็จ — ล้มเหลวไม่ทับค่าที่จำไว้
+      if (outcome.ok && draft.typeKey && draft.holderId) writeLastEntry({ typeKey: draft.typeKey, holderId: draft.holderId });
+      return outcome;
     } catch (e) {
       // เครือข่ายขาด/เซิร์ฟเวอร์ล้มกลางทาง = ไม่รู้ว่ารายการถูกบันทึกหรือยัง ต้องบอกตรงๆ ไม่ใช่เดาว่าล้ม
       console.error("postEntry failed", e);
@@ -753,7 +809,7 @@ export function useTxForm() {
       submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [postingInput, canSubmit, draft.docDate, draft.cashDate, moneyMoved, reductionKey, draft.clearsSourceId, fxKind, draft.fx, draft.tagIds, tagWeightsEffective]);
+  }, [postingInput, canSubmit, draft.docDate, draft.cashDate, draft.typeKey, draft.holderId, moneyMoved, reductionKey, draft.clearsSourceId, fxKind, draft.fx, draft.tagIds, tagWeightsEffective]);
 
   return {
     referenceState: refState,
@@ -786,6 +842,8 @@ export function useTxForm() {
     accrualWhy,
     missing,
     reset,
+    startNext,
+    remembered,
     disposal,
     disposalState: { loading: disposalState.loading && disposalState.key === disposalKey, error: disposalState.key === disposalKey ? disposalState.error : null, ctx: disposalCtx, buildError: disposalBuild && !disposalBuild.ok ? disposalBuild.message : null },
     balanceMoveState: {

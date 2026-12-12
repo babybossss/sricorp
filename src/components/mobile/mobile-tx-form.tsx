@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { useApp } from "@/lib/store";
 import { useTxForm } from "@/components/form/use-tx-form";
 import { StepType, StepHolder, StepDetail, StepConfirm } from "@/components/form/tx-steps";
+import { savedSummary } from "@/components/form/saved-summary";
 import { Toast } from "@/components/layout/toast";
 
 const TITLES = ["เลือกประเภทรายการ", "ผู้ถือกรรมสิทธิ์", "รายละเอียด", "แนบไฟล์ & ยืนยัน"];
@@ -23,8 +24,9 @@ export function MobileTxForm() {
   const { step, setStep, draft, canSubmit, reset, submitting } = api;
   // ผลจาก DB ที่ต้องให้ผู้ใช้เห็นค้างไว้จนกว่าจะแก้ — ไม่ใช่ toast ที่หายเอง
   const [submitError, setSubmitError] = React.useState<string | null>(null);
+  const [lastSaved, setLastSaved] = React.useState<string | null>(null);
 
-  async function next() {
+  async function next(andContinue = false) {
     if (step < 4) {
       setStep(step + 1);
       return;
@@ -45,6 +47,12 @@ export function MobileTxForm() {
         ? `บันทึกเข้าสมุดบัญชีแล้ว ${n} รายการคู่กัน`
         : "บันทึกเข้าสมุดบัญชีแล้ว 1 รายการ"
     );
+    if (andContinue) {
+      // อ่านข้อความจากใบที่เพิ่งบันทึก **ก่อน** ล้างฟอร์ม · อยู่หน้าเดิม
+      setLastSaved(savedSummary(api, outcome));
+      api.startNext();
+      return;
+    }
     reset();
     router.push("/m");
   }
@@ -72,6 +80,11 @@ export function MobileTxForm() {
         </div>
 
         <div className="flex min-h-[420px] flex-col gap-3 p-4">
+          {lastSaved ? (
+            <div role="status" className="rounded border border-pos bg-pos-bg p-[14px_16px] text-base leading-7 text-pos-fg">
+              <b>{lastSaved}</b> — กำลังกรอกใบต่อไป
+            </div>
+          ) : null}
           <div className="text-h2 font-semibold">{TITLES[step - 1]}</div>
           {step === 1 ? <StepType api={api} onPicked={() => setStep(2)} narrow /> : null}
           {step === 2 ? <StepHolder api={api} /> : null}
@@ -85,6 +98,11 @@ export function MobileTxForm() {
             <div role="alert" className="rounded border border-neg bg-neg-bg p-[14px_16px] text-base leading-7 text-neg-fg">
               <b>บันทึกไม่สำเร็จ</b> — {submitError}
             </div>
+          ) : null}
+          {step === 4 ? (
+            <Button size="mobile" variant="secondary" onClick={() => void next(true)} disabled={nextDisabled || submitting}>
+              {submitting ? "กำลังบันทึก…" : "บันทึกแล้วคีย์ใบต่อไป"}
+            </Button>
           ) : null}
           <Button size="mobile" onClick={() => void next()} disabled={nextDisabled}>
             {step === 4 ? (submitting ? "กำลังบันทึก…" : "บันทึกเข้าสมุดบัญชี") : "ถัดไป"}

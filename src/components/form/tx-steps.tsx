@@ -22,6 +22,7 @@ import { BalanceMovePanel } from "./balance-move-panel";
 import { FxPanel } from "./fx-panel";
 import { TagSection, TagSummary } from "./tag-section";
 import { JournalPreview } from "./journal-preview";
+import { SubPicker } from "./sub-picker";
 import { INTERCOMPANY_RULES } from "@/lib/rules/intercompany";
 import { coa } from "@/lib/rules/coa";
 import { hasRealEvidence } from "@/lib/storage/evidence";
@@ -52,7 +53,14 @@ function ReferenceProblem() {
 
 /** ขั้น 1 — เลือกประเภทรายการ */
 export function StepType({ api, onPicked, narrow }: { api: TxFormApi; onPicked?: () => void; narrow?: boolean }) {
+  const rememberedType = api.remembered && api.draft.typeKey === api.remembered.typeKey ? TX_TYPES.find((t) => t.key === api.remembered?.typeKey) : undefined;
   return (
+    <div className="flex flex-col gap-3">
+    {rememberedType ? (
+      <div role="status" className="rounded border border-brand-100 bg-brand-50 p-[14px_16px] text-base leading-7">
+        เติมให้จากครั้งก่อน: <b>{rememberedType.label}</b> — ถ้าถูกต้องกด “ถัดไป” หรือเลือกประเภทอื่นได้เลย
+      </div>
+    ) : null}
     <div className={cn("grid gap-3", narrow ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2")}>
       {TX_TYPES.map((t) => {
         const active = api.draft.typeKey === t.key;
@@ -74,6 +82,7 @@ export function StepType({ api, onPicked, narrow }: { api: TxFormApi; onPicked?:
           </button>
         );
       })}
+    </div>
     </div>
   );
 }
@@ -112,6 +121,9 @@ export function StepHolder({ api }: { api: TxFormApi }) {
       </div>
 
       <div className="rounded border border-brand-100 bg-brand-50 p-[14px_16px] text-base leading-7">
+        {picked && api.remembered?.holderId === picked.id ? (
+          <div className="mb-2 font-semibold">เติมให้จากครั้งก่อน: {picked.name} — ตรวจให้แน่ใจว่าเป็นผู้ถือของใบนี้ แล้วกด “ถัดไป”</div>
+        ) : null}
         {!picked
           ? "ต้องเลือกผู้ถือกรรมสิทธิ์เอง ระบบไม่เลือกให้ — รายการจะลงในงบของคนที่เลือกเท่านั้น"
           : isCorp
@@ -145,8 +157,14 @@ export function StepDetail({ api, contactLayer = 1, narrow }: { api: TxFormApi; 
   // ย้ายวัตถุประสงค์ทรัพย์: ยอดคือยอดต้นทุนทั้งก้อนที่อ่านจากสมุด ไม่ให้พิมพ์ (ย้ายทั้งก้อนเท่านั้น)
   const amountDerived = requires("capitalGain") || !!api.fxKind || requires("wholeBalanceMove");
 
+  const holderName = ref.owners.find((o) => o.id === draft.holderId)?.name ?? "—";
+  const typeLabel = TX_TYPES.find((t) => t.key === draft.typeKey)?.label ?? "—";
   return (
     <div className="flex flex-col gap-4">
+      {/* ผู้ถือต้องเห็นตลอดตอนกรอก โดยเฉพาะใบต่อเนื่องที่คงผู้ถือจากใบก่อน — ผิดคน = เงินไปอยู่ผิดคนเงียบๆ */}
+      <div className="rounded border border-brand-100 bg-brand-50 p-[12px_16px] text-base">
+        ถือในชื่อ <b>{holderName}</b> · ประเภท <b>{typeLabel}</b> — ถ้าไม่ถูก ให้กด “ย้อนกลับ” เพื่อแก้
+      </div>
       <Field
         label="จำนวนเงิน (บาท)"
         required
@@ -276,24 +294,14 @@ export function StepDetail({ api, contactLayer = 1, narrow }: { api: TxFormApi; 
       </Field>
       ) : null}
 
-      {/* Backlog ข้อ 1 — หมวดย่อยมาจากตารางกฎของประเภทที่เลือก ไม่ใช่ dropdown อิสระ */}
-      <Field
-        label="หมวดย่อย"
-        required
+      {/* Backlog ข้อ 1 — หมวดย่อยมาจากตารางกฎของประเภทที่เลือก ไม่ใช่ dropdown อิสระ · มีช่องพิมพ์ค้นหา */}
+      <SubPicker
+        subs={subs}
+        value={draft.subCode}
+        onPick={api.pickSub}
+        disabled={!draft.typeKey}
         hint={draft.typeKey ? `เลือกได้เฉพาะหมวดที่อยู่ใต้ประเภท “${TX_TYPES.find((t) => t.key === draft.typeKey)?.label}” เท่านั้น` : "เลือกประเภทรายการก่อน"}
-      >
-        <Select value={draft.subCode} onChange={(e) => api.pickSub(e.target.value)} disabled={!draft.typeKey}>
-          {/* ระบบไม่เลือกหมวดย่อยให้เอง (หมวดย่อยตัดสินคู่บัญชี) จึงต้องมีตัวเลือกว่าง
-              ที่ "พูดได้" ไม่งั้นช่องจะว่างเปล่าโดยผู้ใช้ไม่รู้ว่าต้องเลือกอะไร */}
-          <option value="">— เลือกหมวดย่อย —</option>
-          {subs.map((s) => (
-            <option key={s.code} value={s.code}>
-              {s.label}
-              {s.en ? ` · ${s.en}` : ""}
-            </option>
-          ))}
-        </Select>
-      </Field>
+      />
 
       <div className={cn("grid gap-4", narrow ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2")}>
         <ContactPicker
